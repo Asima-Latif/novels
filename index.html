@@ -16,7 +16,7 @@ button.on{background:var(--accent);color:var(--bg)}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
 .item{background:var(--card);padding:10px 14px;margin:8px 0;border-left:4px solid var(--accent)}
 .ur{font-family:'Noto Nastaliq Urdu',serif;direction:rtl;text-align:right;line-height:2.4}
-span.w{cursor:pointer}span.w.on,p.reading{background:var(--mark)}
+span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 #pop{position:fixed;bottom:0;left:0;right:0;max-height:45vh;overflow:auto;background:var(--card);border-top:3px solid var(--accent);padding:12px 16px}
 [hidden]{display:none!important}
 </style>
@@ -46,7 +46,7 @@ span.w{cursor:pointer}span.w.on,p.reading{background:var(--mark)}
 </main>
 <div id="pop" hidden>
   <b id="en"></b><div id="ur" class="ur"></div>
-  <div class="row"><button id="say">Listen</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="close">Close</button></div>
+  <div class="row"><button id="say">Listen</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="close">Close</button></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -54,7 +54,7 @@ const get = (k, d) => { try { return JSON.parse(localStorage[k]); } catch { retu
 const put = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
 const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
 const PER = 25;
-let paras = [], page = 0, cur = get('current'), sentence = '', picked = '', reading = false;
+let paras = [], page = 0, cur = get('current'), sentence = '', picked = '', reading = false, spot = null;
 
 async function call(action, data) {
   if (!$('api').value) throw new Error('Add your web app link in Settings first.');
@@ -134,18 +134,44 @@ $('file').onchange = async e => {
   if (f) load({ id: 'file:' + f.name, title: f.name }, await f.text());
 };
 
+function split(p) {
+  const raw = window.Intl && Intl.Segmenter
+    ? [...new Intl.Segmenter('en', { granularity: 'sentence' }).segment(p)].map(x => x.segment)
+    : p.match(/.+?([.!?]+["'”’]*(\s+|$)|$)/g) || [p];
+  // Do not break after Mr. Mrs. Dr. and similar
+  return raw.reduce((out, x) => {
+    if (out.length && /\b(Mr|Mrs|Ms|Dr|St|Prof)\.\s*$/.test(out[out.length - 1])) out[out.length - 1] += x;
+    else out.push(x);
+    return out;
+  }, []);
+}
+function mark(line, cls) {
+  document.querySelectorAll('span.s.' + cls).forEach(n => n.classList.remove(cls));
+  if (line) line.classList.add(cls);
+}
+function choose(node) {
+  const line = node.closest('span.s');
+  if (!line) return;
+  spot = { i: +line.parentElement.dataset.i, n: +line.dataset.n, line };
+  sentence = line.textContent.trim();
+}
 function render(at) {
   at = Math.min(at, paras.length - 1);
   page = Math.floor(at / PER);
   $('text').replaceChildren(...paras.slice(page * PER, (page + 1) * PER).map((p, i) => {
     const node = el('p', '');
     node.dataset.i = page * PER + i;
-    (p.match(/[^.!?]+[.!?]*["'”’]*\s*/g) || [p]).forEach(s => s.split(/(\s+)/).forEach(w => {
-      if (!w.trim()) return node.append(w);
-      const x = el('span', w, 'w');
-      x.onclick = () => pick(x, s.trim());
-      node.append(x);
-    }));
+    split(p).forEach((s, n) => {
+      const line = el('span', '', 's');
+      line.dataset.n = n;
+      s.split(/(\s+)/).forEach(w => {
+        if (!w.trim()) return line.append(w);
+        const x = el('span', w, 'w');
+        x.onclick = () => pick(x);
+        line.append(x);
+      });
+      node.append(line);
+    });
     return node;
   }));
   $('pageno').textContent = (page + 1) + ' of ' + Math.ceil(paras.length / PER);
@@ -175,13 +201,34 @@ async function meaning(text) {
     if (picked === text) $('ur').textContent = u;
   } catch (e) { $('ur').textContent = e.message; }
 }
-function pick(x, s) {
+function pick(x) {
+  if (String(getSelection()).trim()) return;
+  stop();
   document.querySelectorAll('.w.on').forEach(n => n.classList.remove('on'));
+  mark(null, 'on');
   x.classList.add('on');
-  sentence = s;
+  choose(x);
   meaning(x.textContent.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''));
 }
-$('whole').onclick = () => meaning(sentence);
+// Translate only the text she highlights
+let wait;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(wait);
+  wait = setTimeout(() => {
+    const sel = getSelection(), text = String(sel).replace(/\s+/g, ' ').trim();
+    if (!text || !$('text').contains(sel.anchorNode)) return;
+    stop();
+    choose(sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode);
+    meaning(text);
+  }, 700);
+});
+$('whole').onclick = () => { mark(spot && spot.line, 'on'); meaning(sentence); };
+$('from').onclick = () => {
+  if (!spot) return;
+  stop(); reading = true; $('pop').hidden = true;
+  getSelection().removeAllRanges();
+  readFrom(spot.i, spot.n);
+};
 $('close').onclick = () => $('pop').hidden = true;
 $('keep').onclick = async () => {
   const item = { text: picked, urdu: $('ur').textContent, book: cur.title };
@@ -219,8 +266,10 @@ async function words() {
   } catch {}
 }
 
+const score = v => /natural|neural/i.test(v.name) ? 2 : /google|enhanced|premium/i.test(v.name) ? 1 : 0;
 function voices() {
-  const v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
+  const v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'))
+    .sort((a, b) => score(b) - score(a));
   $('voice').replaceChildren(...v.map(x => new Option(x.name + ' (' + x.lang + ')', x.name)));
   if (get('voice')) $('voice').value = get('voice');
 }
@@ -238,25 +287,24 @@ function speak(text, done) {
 }
 // Speaks one sentence at a time, because long text can cut off
 let token = 0;
-function readFrom(i) {
+function readFrom(i, first = 0) {
   const mineToken = ++token;
   if (i >= paras.length) return stop();
   if (Math.floor(i / PER) !== page) render(i);
-  const p = $('text').querySelector(`[data-i="${i}"]`);
-  stopMark();
-  p.classList.add('reading');
-  p.scrollIntoView({ block: 'center' });
+  const lines = $('text').querySelector(`[data-i="${i}"]`).querySelectorAll('span.s');
   put('pos:' + cur.id, i);
-  const parts = paras[i].match(/[^.!?]+[.!?]*["'”’]*\s*/g) || [paras[i]];
-  let n = 0;
+  let n = first;
   const step = () => {
     if (mineToken !== token) return;
-    n < parts.length ? speak(parts[n++], step) : readFrom(i + 1);
+    if (n >= lines.length) return readFrom(i + 1);
+    const line = lines[n++];
+    mark(line, 'reading');
+    line.scrollIntoView({ block: 'center' });
+    speak(line.textContent, step);
   };
   step();
 }
-function stopMark() { document.querySelectorAll('p.reading').forEach(p => p.classList.remove('reading')); }
-function stop() { token++; reading = false; speechSynthesis.cancel(); stopMark(); }
+function stop() { token++; reading = false; speechSynthesis.cancel(); mark(null, 'reading'); }
 $('play').onclick = () => {
   if (!paras.length) return;
   stop(); reading = true; $('pop').hidden = true;
