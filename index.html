@@ -86,7 +86,7 @@ function show(v) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $('pop').hidden = true;
   if (v === 'words') words();
-  if (v === 'library') mine();
+  if (v === 'library') { mine(); if (!$('results').childElementCount && $('api').value && $('key').value) find(); }
   if (v === 'read' && paras.length) render(get('pos:' + cur.id, 0));
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.v));
@@ -113,8 +113,8 @@ async function load(b, text) {
     show('read');
   } catch (e) { alert(e.message); }
 }
-$('find').onclick = async () => {
-  $('results').textContent = 'Searching…';
+async function find() {
+  $('results').textContent = 'Finding stories…';
   try {
     const list = await call('search', { group: $('group').value, term: $('term').value });
     $('results').replaceChildren(...list.map(b => {
@@ -124,8 +124,11 @@ $('find').onclick = async () => {
       return d;
     }));
     if (!list.length) $('results').textContent = 'No stories found. Try another title.';
+    else if (!$('term').value) $('results').prepend(el('h2', 'Recommended for you'));
   } catch (e) { $('results').textContent = e.message; }
-};
+}
+$('find').onclick = find;
+$('group').onchange = () => { put('group', $('group').value); $('term').value = ''; find(); };
 $('file').onchange = async e => {
   const f = e.target.files[0];
   if (f) load({ id: 'file:' + f.name, title: f.name }, await f.text());
@@ -263,6 +266,7 @@ $('stop').onclick = stop;
 $('say').onclick = () => { stop(); speak(picked); };
 $('test').onclick = () => speak('Once upon a time, there lived a clever little girl.');
 
+$('group').value = get('group', 'kids');
 ['api', 'key', 'style', 'voice'].forEach(id => {
   if (id !== 'voice' && get(id)) $(id).value = get(id);
   $(id).onchange = () => put(id, $(id).value);
