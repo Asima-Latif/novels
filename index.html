@@ -92,7 +92,7 @@ function show(v) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $('pop').hidden = true;
   if (v === 'words') words();
-  if (v === 'library') { mine(); if (!$('results').childElementCount && $('api').value && $('key').value) find(); }
+  if (v === 'library') { mine(); sync(); if (!$('results').childElementCount && $('api').value && $('key').value) find(); }
   if (v === 'read' && paras.length) render(get('pos:' + cur.id, 0));
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.v));
@@ -105,12 +105,31 @@ function mine() {
     return d;
   }));
 }
+let syncing = false;
+async function sync() {
+  if (syncing || !$('api').value || !$('key').value) return;
+  syncing = true;
+  const note = el('p', 'Syncing your novels…');
+  $('mine').prepend(note);
+  try {
+    const remote = await call('books', {}), there = new Set(remote.map(b => String(b.id)));
+    for (const b of get('shelf', [])) {
+      if (there.has(String(b.id))) continue;
+      const text = await db('readonly', s => s.get(b.id));
+      if (text) await call('putBook', { book: b, text });
+    }
+    const here = new Set(get('shelf', []).map(b => String(b.id)));
+    put('shelf', [...get('shelf', []), ...remote.filter(b => !here.has(String(b.id)))]);
+    mine();
+  } catch (e) { note.textContent = 'Could not sync: ' + e.message; }
+  syncing = false;
+}
 async function load(b, text) {
   try {
     if (!text) text = await db('readonly', s => s.get(b.id));
     if (!text) {
       $('results').prepend(el('p', 'Downloading ' + b.title + '…'));
-      text = await call('book', { url: b.url });
+      text = b.url ? await call('book', { url: b.url }) : await call('getBook', { id: b.id });
     }
     await db('readwrite', s => s.put(text, b.id));
     put('shelf', [b, ...get('shelf', []).filter(x => x.id !== b.id)]);

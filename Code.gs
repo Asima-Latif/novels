@@ -8,7 +8,7 @@ function doPost(e) {
     let key = store.getProperty('KEY');
     if (!key && q.key) store.setProperty('KEY', key = q.key);
     if (!q.key || q.key !== key) throw new Error('Enter your password in Settings (wrong or empty)');
-    const actions = { translate, search, book, save, list, remove };
+    const actions = { translate, search, book, save, list, remove, books, putBook, getBook };
     return out({ ok: true, data: actions[q.action](q) });
   } catch (err) {
     return out({ ok: false, error: err.message });
@@ -69,6 +69,31 @@ function book(q) {
   const start = t.match(/\*\*\* ?START OF[^\n]*\n/);
   if (start) t = t.slice(start.index + start[0].length);
   return t.split(/\*\*\* ?END OF/)[0];
+}
+// Novels are kept in your Google Drive so every device can open them
+function folder() {
+  const found = DriveApp.getFoldersByName('Qissa Books');
+  return found.hasNext() ? found.next() : DriveApp.createFolder('Qissa Books');
+}
+function books() {
+  const files = folder().getFiles(), all = [];
+  while (files.hasNext()) all.push(JSON.parse(files.next().getDescription()));
+  return all;
+}
+function putBook(q) {
+  const name = String(q.book.id), dir = folder();
+  if (dir.getFilesByName(name).hasNext()) return 'Already there';
+  dir.createFile(name, q.text, 'text/plain').setDescription(JSON.stringify(q.book));
+  return 'Uploaded';
+}
+function getBook(q) {
+  const found = folder().getFilesByName(String(q.id));
+  if (!found.hasNext()) throw new Error('Open the app on your laptop once to upload this novel');
+  return found.next().getBlob().getDataAsString('UTF-8');
+}
+// Run once from the editor to allow Drive access
+function testDrive() {
+  console.log(folder().getName());
 }
 function sheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
