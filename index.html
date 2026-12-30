@@ -35,7 +35,11 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
   <button id="prev">Previous page</button><span id="pageno"></span><button id="next">Next page</button></div>
   <div id="text">Choose a story from Stories to start reading.</div>
 </section>
-<section id="words" hidden></section>
+<section id="words" hidden>
+  <p>Add your own word or sentence<br><textarea id="own" rows="3" style="width:100%;box-sizing:border-box;font:inherit"></textarea></p>
+  <button id="add">Get meaning</button>
+  <div id="list"></div>
+</section>
 <section id="settings" hidden>
   <p>Apps Script web app link<br><input id="api" size="40"></p>
   <p>Password (same as KEY in Code.gs)<br><input id="key" type="password"></p>
@@ -54,7 +58,7 @@ const get = (k, d) => { try { return JSON.parse(localStorage[k]); } catch { retu
 const put = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
 const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
 const PER = 25;
-let paras = [], page = 0, cur = get('current'), sentence = '', picked = '', reading = false, spot = null;
+let paras = [], page = 0, cur = get('current'), sentence = '', picked = '', reading = false, spot = null, own = false;
 
 async function call(action, data) {
   if (!$('api').value) throw new Error('Add your web app link in Settings first.');
@@ -203,6 +207,7 @@ async function meaning(text) {
 }
 function pick(x) {
   if (String(getSelection()).trim()) return;
+  own = false;
   stop();
   document.querySelectorAll('.w.on').forEach(n => n.classList.remove('on'));
   mark(null, 'on');
@@ -218,6 +223,7 @@ document.addEventListener('selectionchange', () => {
     const sel = getSelection(), text = String(sel).replace(/\s+/g, ' ').trim();
     if (!text || !$('text').contains(sel.anchorNode)) return;
     stop();
+    own = false;
     choose(sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode);
     meaning(text);
   }, 700);
@@ -231,16 +237,35 @@ $('from').onclick = () => {
 };
 $('close').onclick = () => $('pop').hidden = true;
 $('keep').onclick = async () => {
-  const item = { text: picked, urdu: $('ur').textContent, book: cur.title };
+  const item = { text: picked, urdu: $('ur').textContent, book: own || !cur ? 'Added by me' : cur.title };
   if (item.urdu === '…') return;
   put('words', [item, ...get('words', []).filter(w => w.text !== item.text)]);
   try { await call('save', item); $('keep').textContent = 'Saved'; }
   catch { $('keep').textContent = 'Saved on this phone only'; }
+  if (!$('words').hidden) words();
 };
 
+function addOwn(text) {
+  text = text.replace(/\s+/g, ' ').trim().slice(0, 2000);
+  if (!text) return;
+  own = true; sentence = text; spot = null;
+  meaning(text);
+}
+$('add').onclick = () => addOwn($('own').value);
+// Text sent by the "Save to Qissa" bookmark arrives after #add=
+function incoming() {
+  if (!location.hash.startsWith('#add=')) return false;
+  const text = decodeURIComponent(location.hash.slice(5));
+  history.replaceState(null, '', location.pathname);
+  show('words');
+  $('own').value = text;
+  addOwn(text);
+  return true;
+}
+addEventListener('hashchange', incoming);
 async function words() {
   const draw = list => {
-    $('words').replaceChildren(...list.map(w => {
+    $('list').replaceChildren(...list.map(w => {
       const d = el('div', '', 'item'), u = el('div', w.urdu, 'ur'), row = el('div', '', 'row');
       u.hidden = true;
       const rev = el('button', 'Show meaning'), hear = el('button', 'Listen'), del = el('button', 'Remove');
@@ -255,7 +280,7 @@ async function words() {
       d.append(el('b', String(w.text)), u, row);
       return d;
     }));
-    if (!list.length) $('words').textContent = 'No saved words yet. Tap a word while reading, then tap Save.';
+    if (!list.length) $('list').textContent = 'No saved words yet. Tap a word while reading, then tap Save.';
   };
   draw(get('words', []));
   try {
@@ -320,7 +345,8 @@ $('group').value = get('group', 'kids');
   $(id).onchange = () => put(id, $(id).value);
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-if (cur) load(cur); else show(get('api') ? 'library' : 'settings');
+if (!incoming()) { if (cur) load(cur); else show(get('api') ? 'library' : 'settings'); }
+else if (cur) db('readonly', x => x.get(cur.id)).then(t => { if (t) paras = t.replace(/\r/g, '').split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean); });
 </script>
 </body>
 </html>
