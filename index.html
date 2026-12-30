@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Qissa Reader</title>
+<link rel="manifest" href="manifest.json">
 <link href="https://fonts.googleapis.com/css2?family=Literata:wght@400;700&family=Noto+Nastaliq+Urdu&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f3f7f6;--ink:#17302f;--card:#fff;--accent:#0f6b66;--mark:#ffdf6b}
@@ -37,7 +38,7 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 </section>
 <section id="words" hidden>
   <p>Add your own word or sentence<br><textarea id="own" rows="3" style="width:100%;box-sizing:border-box;font:inherit"></textarea></p>
-  <button id="add">Get meaning</button>
+  <button id="paste">Paste</button> <button id="add">Get meaning</button>
   <div id="list"></div>
 </section>
 <section id="settings" hidden>
@@ -252,6 +253,10 @@ function addOwn(text) {
   meaning(text);
 }
 $('add').onclick = () => addOwn($('own').value);
+$('paste').onclick = async () => {
+  try { addOwn($('own').value = await navigator.clipboard.readText()); }
+  catch { alert('Long-press inside the box and tap Paste.'); }
+};
 // Text sent by the "Save to Qissa" bookmark arrives after #add=
 function incoming() {
   if (!location.hash.startsWith('#add=')) return false;
