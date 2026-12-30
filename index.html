@@ -150,12 +150,49 @@ $('file').onchange = async e => {
   } catch (err) { $('results').textContent = 'Could not open this file: ' + err.message; }
   e.target.value = '';
 };
+// Urdu PDFs store letters in drawing order, so rebuild each line from right to left
+function urduPage(items) {
+  const lines = [];
+  for (const it of items) {
+    if (!it.str.trim()) continue;
+    const y = it.transform[5];
+    let line = lines.find(l => Math.abs(l.y - y) < 6);
+    if (!line) lines.push(line = { y, items: [] });
+    line.items.push(it);
+  }
+  return lines.sort((a, b) => b.y - a.y).map(line => {
+    const sorted = line.items.sort((a, b) => b.transform[4] - a.transform[4]);
+    // English words and numbers inside an Urdu line stay left to right
+    const latin = it => /[A-Za-z0-9]/.test(it.str);
+    for (let i = 0; i < sorted.length; i++) {
+      let j = i;
+      while (j < sorted.length && latin(sorted[j])) j++;
+      if (j - i > 1) sorted.splice(i, j - i, ...sorted.slice(i, j).reverse());
+      if (j > i) i = j - 1;
+    }
+    let text = '', prev = null;
+    for (const it of sorted) {
+      if (prev) {
+        const a = prev.transform[4], b = it.transform[4];
+        const gap = a > b ? a - (b + it.width) : b - (a + prev.width);
+        if (gap > (it.height || 12) * 0.15) text += ' ';
+      }
+      text += it.str;
+      prev = it;
+    }
+    return text.normalize('NFKC').trim();
+  }).filter(t => t && !/^\d+$/.test(t)).join('\n') + '\n';
+}
 async function readPdf(file) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
   let out = '';
   for (let n = 1; n <= pdf.numPages; n++) {
     const items = (await (await pdf.getPage(n)).getTextContent()).items;
+    if (items.filter(i => i.dir === 'rtl').length > items.filter(i => i.str.trim()).length / 3) {
+      out += urduPage(items) + '\n';
+      continue;
+    }
     let line = '', lastY = null;
     const flush = () => {
       const t = line.trim();
