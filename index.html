@@ -205,6 +205,7 @@ function render(at) {
   $('text').replaceChildren(...paras.slice(page * PER, (page + 1) * PER).map((p, i) => {
     const node = el('p', '');
     node.dir = 'auto';
+    if (/[\u0600-\u06FF]/.test(p)) node.className = 'ur';
     node.dataset.i = page * PER + i;
     split(p).forEach((s, n) => {
       const line = el('span', '', 's');
