@@ -28,7 +28,7 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 <section id="library">
   <div class="row"><select id="group"><option value="kids">Kids stories</option><option value="adults">Adult fiction</option></select>
   <input id="term" placeholder="Title or author"><button id="find">Show stories</button></div>
-  <div class="row">Or open your own text file <input type="file" id="file" accept=".txt"></div>
+  <div class="row">Or open your own PDF or text file <input type="file" id="file" accept=".txt,.pdf"></div>
   <div id="mine"></div><div id="results"></div>
 </section>
 <section id="read" hidden>
@@ -53,6 +53,7 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
   <b id="en"></b><div id="ur" class="ur"></div>
   <div class="row"><button id="say">Listen</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="close">Close</button></div>
 </div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const get = (k, d) => { try { return JSON.parse(localStorage[k]); } catch { return d; } };
@@ -136,8 +137,46 @@ $('find').onclick = find;
 $('group').onchange = () => { put('group', $('group').value); $('term').value = ''; find(); };
 $('file').onchange = async e => {
   const f = e.target.files[0];
-  if (f) load({ id: 'file:' + f.name, title: f.name }, await f.text());
+  if (!f) return;
+  try {
+    let text;
+    if (/\.pdf$/i.test(f.name)) {
+      $('results').textContent = 'Reading PDF…';
+      text = await readPdf(f);
+      $('results').textContent = '';
+    } else text = await f.text();
+    if (!text.trim()) return alert('No text found. This PDF is probably scanned pictures of pages.');
+    load({ id: 'file:' + f.name, title: f.name }, text);
+  } catch (err) { $('results').textContent = 'Could not open this file: ' + err.message; }
+  e.target.value = '';
 };
+async function readPdf(file) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+  let out = '';
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const items = (await (await pdf.getPage(n)).getTextContent()).items;
+    let line = '', lastY = null;
+    const flush = () => {
+      const t = line.trim();
+      if (t && !/^\d+$/.test(t)) out += t + '\n';
+      line = '';
+    };
+    for (const it of items) {
+      const y = it.transform[5];
+      if (lastY !== null && Math.abs(lastY - y) > 2) {
+        flush();
+        if (Math.abs(lastY - y) > (it.height || 12) * 1.7) out += '\n';
+      }
+      line += it.str;
+      if (it.str) lastY = y;
+    }
+    flush();
+    // Keep a paragraph break where a page ends with a finished sentence
+    if (/[.!?۔؟]["'”’]?\n$/.test(out)) out += '\n';
+  }
+  return out;
+}
 
 function split(p) {
   const raw = window.Intl && Intl.Segmenter
@@ -165,6 +204,7 @@ function render(at) {
   page = Math.floor(at / PER);
   $('text').replaceChildren(...paras.slice(page * PER, (page + 1) * PER).map((p, i) => {
     const node = el('p', '');
+    node.dir = 'auto';
     node.dataset.i = page * PER + i;
     split(p).forEach((s, n) => {
       const line = el('span', '', 's');
@@ -196,6 +236,8 @@ async function meaning(text) {
   picked = text;
   $('pop').hidden = false;
   $('en').textContent = text;
+  $('en').dir = 'auto';
+  $('ur').className = isUrdu(text) ? '' : 'ur';
   $('ur').textContent = '…';
   $('keep').textContent = 'Save';
   const cache = get('cache', {});
@@ -214,7 +256,7 @@ function pick(x) {
   mark(null, 'on');
   x.classList.add('on');
   choose(x);
-  meaning(x.textContent.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''));
+  meaning(x.textContent.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
 }
 // Translate only the text she highlights
 let wait;
@@ -305,12 +347,14 @@ function voices() {
 }
 speechSynthesis.onvoiceschanged = voices;
 voices();
+const isUrdu = t => /[\u0600-\u06FF]/.test(t);
 function speak(text, done) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(String(text));
-  const v = speechSynthesis.getVoices().find(v => v.name === $('voice').value);
+  const all = speechSynthesis.getVoices();
+  const v = isUrdu(String(text)) ? all.find(v => v.lang.startsWith('ur')) : all.find(v => v.name === $('voice').value);
   if (v) u.voice = v;
-  u.lang = v ? v.lang : 'en-US';
+  u.lang = v ? v.lang : isUrdu(String(text)) ? 'ur-PK' : 'en-US';
   [u.pitch, u.rate] = $('style').value.split(',').map(Number);
   u.onend = done || null;
   speechSynthesis.speak(u);
