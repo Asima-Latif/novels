@@ -19,10 +19,33 @@ function out(o) {
 }
 function translate(q) {
   const text = String(q.text).slice(0, 2000);
-  // Urdu script is translated to English, everything else to Urdu
-  return /[\u0600-\u06FF]/.test(text)
-    ? LanguageApp.translate(text, 'ur', 'en')
-    : LanguageApp.translate(text, 'en', 'ur');
+  const isUrdu = /[\u0600-\u06FF]/.test(text);
+  const google = () => LanguageApp.translate(text, isUrdu ? 'ur' : 'en', isUrdu ? 'en' : 'ur');
+  const apiKey = PropertiesService.getScriptProperties().getProperty('OPENAI_KEY');
+  if (!apiKey) return google();
+  const res = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + apiKey },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      model: 'gpt-6-luna',
+      messages: [
+        { role: 'system', content: 'You translate for an Urdu speaker learning English. Translate the "text" into natural '
+          + (isUrdu ? 'English' : 'Urdu') + ', keeping its meaning and idiom. If "context" is given, use it only to pick the right sense of the text. Reply with the translation only.' },
+        { role: 'user', content: JSON.stringify({ text: text, context: String(q.context || '').slice(0, 1000) }) }
+      ]
+    })
+  });
+  if (res.getResponseCode() !== 200) {
+    console.log(res.getContentText());
+    return '[Google] ' + google();
+  }
+  return JSON.parse(res.getContentText()).choices[0].message.content.trim();
+}
+// Run this once from the editor to allow internet access and test ChatGPT
+function testTranslate() {
+  console.log(translate({ text: 'جیسے وقت بھی کسی نئی کہانی کا آغاز کر رہا ہو' }));
 }
 function search(q) {
   const term = q.term || (q.group === 'kids' ? 's.juvenile' : 's.fiction');

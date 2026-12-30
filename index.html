@@ -278,11 +278,12 @@ async function meaning(text) {
   $('ur').className = isUrdu(text) ? '' : 'ur';
   $('ur').textContent = '…';
   $('keep').textContent = 'Save';
-  const cache = get('cache', {});
+  const cache = get('cache2', {});
+  const context = sentence === text ? '' : sentence, id = text + '|' + context;
   try {
-    const u = cache[text] || await call('translate', { text });
-    cache[text] = u;
-    put('cache', cache);
+    const u = cache[id] || await call('translate', { text, context });
+    if (!u.startsWith('[Google]')) cache[id] = u;
+    put('cache2', cache);
     if (picked === text) $('ur').textContent = u;
   } catch (e) { $('ur').textContent = e.message; }
 }
