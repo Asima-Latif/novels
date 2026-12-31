@@ -25,6 +25,7 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 <body>
 <nav><button data-v="library">Stories</button><button data-v="read">Read</button><button data-v="words">My words</button><button data-v="settings">Settings</button></nav>
 <main>
+<small id="goal"></small>
 <section id="library">
   <div class="row"><select id="group"><option value="kids">Kids stories</option><option value="adults">Adult fiction</option></select>
   <input id="term" placeholder="Title or author"><button id="find">Show stories</button></div>
@@ -34,11 +35,13 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 <section id="read" hidden>
   <div class="row"><button id="play">Read aloud</button><button id="stop">Stop</button>
   <button id="prev">Previous page</button><span id="pageno"></span><button id="next">Next page</button></div>
+  <div class="row"><input id="gopage" type="number" min="1" placeholder="Page" style="width:6em"><button id="go">Go to page</button><button id="mark">Bookmark here</button><select id="marks"></select><button id="small">A−</button><button id="big">A+</button></div>
   <div id="text">Choose a story from Stories to start reading.</div>
 </section>
 <section id="words" hidden>
   <p>Add your own word or sentence<br><textarea id="own" rows="3" style="width:100%;box-sizing:border-box;font:inherit"></textarea></p>
   <button id="paste">Paste</button> <button id="add">Get meaning</button>
+  <div class="row"><button id="practise">Practise my words</button></div><div id="quiz"></div>
   <div id="list"></div>
 </section>
 <section id="settings" hidden>
@@ -48,6 +51,7 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
   <p>Urdu voice<br><select id="urvoice"></select> <button id="urtest">Test Urdu voice</button><br><small id="urhelp"></small></p>
   <p>Voice style<br><select id="style"><option value="1,0.95">Normal</option><option value="1.6,0.95">Child-like</option><option value="0.7,0.9">Deep</option><option value="1,0.7">Slow for learning</option></select></p>
   <button id="test">Test voice</button>
+  <p>Daily goal: <input id="goalpages" type="number" min="1" style="width:5em"> pages and <input id="goalwords" type="number" min="1" style="width:5em"> words</p>
 </section>
 </main>
 <div id="pop" hidden>
@@ -102,7 +106,16 @@ function mine() {
   $('mine').replaceChildren(...get('shelf', []).map(b => {
     const d = el('div', '', 'item'), open = el('button', 'Continue: ' + b.title);
     open.onclick = () => load(b);
-    d.append(open);
+    const del = el('button', 'Delete');
+    del.onclick = async () => {
+      if (del.textContent === 'Delete') return del.textContent = 'Tap again to delete';
+      try { await call('deleteBook', { id: b.id }); } catch (e) { return alert(e.message); }
+      put('shelf', get('shelf', []).filter(x => x.id !== b.id));
+      await db('readwrite', s => s.delete(b.id));
+      if (cur && cur.id === b.id) { cur = null; paras = []; put('current', null); $('text').textContent = 'Choose a story from Stories.'; }
+      mine();
+    };
+    d.append(open, ' ', del);
     return d;
   }));
 }
@@ -113,19 +126,107 @@ async function sync() {
   const note = el('p', 'Syncing your novels…');
   $('mine').prepend(note);
   try {
-    const remote = await call('books', {}), there = new Set(remote.map(b => String(b.id)));
+    const { list, deleted } = await call('books', {});
+    const remote = new Map(list.map(b => [String(b.id), b])), keep = [];
     for (const b of get('shelf', [])) {
-      if (there.has(String(b.id))) continue;
-      const text = await db('readonly', s => s.get(b.id));
-      if (text) await call('putBook', { book: b, text });
+      const r = remote.get(String(b.id));
+      remote.delete(String(b.id));
+      if ((deleted[b.id] || 0) > (b.v || 0)) { await db('readwrite', s => s.delete(b.id)); continue; }
+      if (r && (r.v || 0) > (b.v || 0)) { await db('readwrite', s => s.delete(b.id)); keep.push(r); continue; }
+      keep.push(b);
+      if (!r || (b.v || 0) > (r.v || 0)) {
+        const text = await db('readonly', s => s.get(b.id));
+        if (text) await call('putBook', { book: b, text });
+      }
     }
-    const here = new Set(get('shelf', []).map(b => String(b.id)));
-    put('shelf', [...get('shelf', []), ...remote.filter(b => !here.has(String(b.id)))]);
+    put('shelf', [...keep, ...remote.values()]);
     mine();
   } catch (e) { note.textContent = 'Could not sync: ' + e.message; }
   syncing = false;
 }
+// Reading place
+let timer;
+function push() {
+  const id = cur.id;
+  clearTimeout(timer);
+  timer = setTimeout(() => call('setPos', { id, at: get('pos:' + id, 0), time: get('time:' + id, 0), marks: get('marks:' + id, []) }).catch(() => {}), 3000);
+}
+function setPos(at) {
+  if (at === get('pos:' + cur.id, 0)) return;
+  put('pos:' + cur.id, at);
+  put('time:' + cur.id, Date.now());
+  push();
+}
+async function pull(id) {
+  try {
+    const r = await call('getPos', { id });
+    if (!r || r.time <= get('time:' + id, 0)) return false;
+    put('pos:' + id, r.at); put('time:' + id, r.time); put('marks:' + id, r.marks || []);
+    return true;
+  } catch { return false; }
+}
+document.addEventListener('visibilitychange', async () => {
+  if (!document.hidden && cur && !reading && !$('read').hidden && paras.length && await pull(cur.id)) { drawMarks(); render(get('pos:' + cur.id, 0)); }
+});
+// Bookmarks
+function drawMarks() {
+  $('marks').replaceChildren(new Option('My bookmarks', ''), ...get('marks:' + cur.id, []).map(i => new Option('Page ' + (Math.floor(i / PER) + 1) + ': ' + (paras[i] || '').slice(0, 30), i)));
+}
+$('mark').onclick = () => {
+  if (!paras.length) return;
+  put('marks:' + cur.id, [...new Set([...get('marks:' + cur.id, []), get('pos:' + cur.id, 0)])].sort((a, b) => a - b));
+  put('time:' + cur.id, Date.now());
+  drawMarks(); push();
+};
+$('marks').onchange = () => { if ($('marks').value !== '') { stop(); render(+$('marks').value); } };
+$('go').onclick = () => {
+  const n = Math.floor(+$('gopage').value);
+  if (n >= 1 && (n - 1) * PER < paras.length) { stop(); render((n - 1) * PER); }
+};
+// Text size
+function size(step) {
+  const px = Math.min(36, Math.max(14, get('size', 18) + step));
+  put('size', px);
+  $('text').style.fontSize = px + 'px';
+}
+$('small').onclick = () => size(-2);
+$('big').onclick = () => size(2);
+size(0);
+// Daily goal
+const today = () => 'day:' + new Date().toDateString();
+function bump(k) {
+  const d = get(today(), { pages: 0, words: 0 });
+  if (k) { d[k]++; put(today(), d); }
+  $('goal').textContent = 'Today: ' + d.pages + '/' + get('goalpages', 5) + ' pages, ' + d.words + '/' + get('goalwords', 10) + ' words' + (d.pages >= get('goalpages', 5) && d.words >= get('goalwords', 10) ? ' ✓ Goal reached' : '');
+}
+['goalpages', 'goalwords'].forEach(id => {
+  $(id).value = get(id, id === 'goalpages' ? 5 : 10);
+  $(id).onchange = () => { put(id, +$(id).value); bump(); };
+});
+bump();
+// Practice: words you do not know yet come first
+function practise() {
+  const scores = get('scores', {});
+  const queue = get('words', []).map(w => [(scores[w.text] || 0) + Math.random(), w]).sort((a, b) => a[0] - b[0]).slice(0, 10).map(x => x[1]);
+  const next = () => {
+    const w = queue.shift();
+    if (!w) return $('quiz').replaceChildren(el('p', 'Practice finished. Well done!'));
+    const d = el('div', '', 'item'), answer = el('div', w.urdu, 'ur'), row = el('div', '', 'row');
+    answer.hidden = true;
+    const showIt = el('button', 'Show meaning'), yes = el('button', 'I knew it'), no = el('button', 'Not yet');
+    showIt.onclick = () => answer.hidden = false;
+    const mark = n => { scores[w.text] = n; put('scores', scores); next(); };
+    yes.onclick = () => mark((scores[w.text] || 0) + 1);
+    no.onclick = () => mark(0);
+    row.append(showIt, yes, no);
+    d.append(el('b', String(w.text)), el('p', w.example ? 'Example: ' + w.example : ''), answer, row);
+    $('quiz').replaceChildren(d);
+  };
+  if (queue.length) next(); else $('quiz').textContent = 'Save some words first.';
+}
+$('practise').onclick = practise;
 async function load(b, text) {
+  const fresh = !!text;
   try {
     if (!text) text = await db('readonly', s => s.get(b.id));
     if (!text) {
@@ -135,7 +236,14 @@ async function load(b, text) {
     await db('readwrite', s => s.put(text, b.id));
     put('shelf', [b, ...get('shelf', []).filter(x => x.id !== b.id)]);
     put('current', cur = b);
+    if (fresh) {
+      b.v = Date.now();
+      put('shelf', [b, ...get('shelf', []).filter(x => x.id !== b.id)]);
+      call('putBook', { book: b, text }).catch(() => {});
+    }
+    await pull(b.id);
     paras = text.replace(/\r/g, '').split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    drawMarks();
     show('read');
   } catch (e) { alert(e.message); }
 }
@@ -321,16 +429,16 @@ function render(at) {
     return node;
   }));
   $('pageno').textContent = (page + 1) + ' of ' + Math.ceil(paras.length / PER);
-  put('pos:' + cur.id, at);
+  setPos(at);
   if (at % PER) $('text').querySelector(`[data-i="${at}"]`).scrollIntoView({ block: 'center' });
   else scrollTo(0, 0);
 }
 addEventListener('scroll', () => {
   if ($('read').hidden || reading) return;
   const p = [...$('text').querySelectorAll('p')].find(p => p.getBoundingClientRect().bottom > 80);
-  if (p) put('pos:' + cur.id, +p.dataset.i);
+  if (p) setPos(+p.dataset.i);
 });
-$('next').onclick = () => { stop(); if ((page + 1) * PER < paras.length) render((page + 1) * PER); };
+$('next').onclick = () => { stop(); if ((page + 1) * PER < paras.length) { render((page + 1) * PER); bump('pages'); } };
 $('prev').onclick = () => { stop(); if (page) render((page - 1) * PER); };
 
 async function meaning(text) {
@@ -398,7 +506,8 @@ $('gem').onclick = async () => {
 };
 $('close').onclick = () => $('pop').hidden = true;
 $('keep').onclick = async () => {
-  const item = { text: picked, urdu: $('ur').textContent.trim(), book: own || !cur ? 'Added by me' : cur.title };
+  const item = { text: picked, urdu: $('ur').textContent.trim(), book: own || !cur ? 'Added by me' : cur.title, example: sentence !== picked ? sentence : '' };
+  if (!get('words', []).some(w => w.text === item.text)) bump('words');
   if (item.urdu === '…') return;
   put('words', [item, ...get('words', []).filter(w => w.text !== item.text)]);
   try {
@@ -445,7 +554,7 @@ async function words() {
         try { await call('remove', { text: w.text }); } catch (e) { alert(e.message); }
       };
       row.append(rev, hear, hearUr, del);
-      d.append(el('b', String(w.text)), u, row);
+      d.append(el('b', String(w.text)), el('div', w.example ? 'Example: ' + w.example : ''), u, row);
       return d;
     }));
     if (!list.length) $('list').textContent = 'No saved words yet. Tap a word while reading, then tap Save.';
@@ -489,9 +598,9 @@ let token = 0;
 function readFrom(i, first = 0) {
   const mineToken = ++token;
   if (i >= paras.length) return stop();
-  if (Math.floor(i / PER) !== page) render(i);
+  if (Math.floor(i / PER) !== page) { render(i); bump('pages'); }
   const lines = $('text').querySelector(`[data-i="${i}"]`).querySelectorAll('span.s');
-  put('pos:' + cur.id, i);
+  setPos(i);
   let n = first;
   const step = () => {
     if (mineToken !== token) return;
