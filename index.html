@@ -160,13 +160,15 @@ $('file').onchange = async e => {
   if (!f) return;
   try {
     let text;
-    if (/\.pdf$/i.test(f.name)) {
+    // Synced copies in Drive are plain text even though the name ends in .pdf
+    if (/\.pdf$/i.test(f.name) && (await f.slice(0, 1024).text()).includes('%PDF')) {
       $('results').textContent = 'Reading PDF…';
       text = await readPdf(f);
       $('results').textContent = '';
     } else text = await f.text();
     if (!text.trim()) return alert('No text found. This PDF is probably scanned pictures of pages.');
-    load({ id: 'file:' + f.name, title: f.name }, text);
+    const name = f.name.replace(/^(file[:_])+/, '');
+    load({ id: 'file:' + name, title: name }, text);
   } catch (err) { $('results').textContent = 'Could not open this file: ' + err.message; }
   e.target.value = '';
 };
