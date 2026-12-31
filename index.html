@@ -51,8 +51,8 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 </section>
 </main>
 <div id="pop" hidden>
-  <b id="en"></b><div id="ur" class="ur"></div>
-  <div class="row"><button id="say">Listen</button><button id="sayur">Listen in Urdu</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="close">Close</button></div>
+  <b id="en"></b><div id="ur" class="ur" contenteditable="true"></div>
+  <div class="row"><button id="say">Listen</button><button id="sayur">Listen in Urdu</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="gpt">Check in ChatGPT</button><button id="gem">Check in Gemini</button><button id="close">Close</button></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -292,6 +292,7 @@ $('prev').onclick = () => { stop(); if (page) render((page - 1) * PER); };
 
 async function meaning(text) {
   picked = text;
+  delete $('keep').dataset.edited;
   $('pop').hidden = false;
   $('en').textContent = text;
   $('en').dir = 'auto';
@@ -337,12 +338,29 @@ $('from').onclick = () => {
   getSelection().removeAllRanges();
   readFrom(spot.i, spot.n);
 };
+// Ask another assistant about this translation, in a new tab
+function question() {
+  const to = isUrdu(picked) ? 'English' : 'Urdu';
+  return 'Translate into natural ' + to + ': "' + picked + '"'
+    + (sentence && sentence !== picked ? '\nIt appears in this sentence: "' + sentence + '"' : '')
+    + '\nAnother translator said: "' + $('ur').textContent + '". Is that correct? Explain simply in Urdu.';
+}
+$('ur').oninput = () => { $('keep').textContent = 'Save'; $('keep').dataset.edited = '1'; };
+$('gpt').onclick = () => open('https://chatgpt.com/?q=' + encodeURIComponent(question()), '_blank');
+$('gem').onclick = async () => {
+  const q = question();
+  try { await navigator.clipboard.writeText(q); $('gem').textContent = 'Copied: paste in Gemini'; } catch {}
+  open('https://gemini.google.com/app', '_blank');
+  setTimeout(() => $('gem').textContent = 'Check in Gemini', 8000);
+};
 $('close').onclick = () => $('pop').hidden = true;
 $('keep').onclick = async () => {
-  const item = { text: picked, urdu: $('ur').textContent, book: own || !cur ? 'Added by me' : cur.title };
+  const item = { text: picked, urdu: $('ur').textContent.trim(), book: own || !cur ? 'Added by me' : cur.title };
   if (item.urdu === '…') return;
   put('words', [item, ...get('words', []).filter(w => w.text !== item.text)]);
-  try { await call('save', item); $('keep').textContent = 'Saved'; }
+  try {
+    if ($('keep').dataset.edited) { await call('remove', { text: item.text }); delete $('keep').dataset.edited; }
+    await call('save', item); $('keep').textContent = 'Saved'; }
   catch { $('keep').textContent = 'Saved on this phone only'; }
   if (!$('words').hidden) words();
 };
