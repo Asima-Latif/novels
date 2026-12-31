@@ -45,13 +45,14 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
   <p>Apps Script web app link<br><input id="api" size="40"></p>
   <p>Password (same as KEY in Code.gs)<br><input id="key" type="password"></p>
   <p>Voice<br><select id="voice"></select></p>
+  <p>Urdu voice<br><select id="urvoice"></select> <button id="urtest">Test Urdu voice</button><br><small id="urhelp"></small></p>
   <p>Voice style<br><select id="style"><option value="1,0.95">Normal</option><option value="1.6,0.95">Child-like</option><option value="0.7,0.9">Deep</option><option value="1,0.7">Slow for learning</option></select></p>
   <button id="test">Test voice</button>
 </section>
 </main>
 <div id="pop" hidden>
   <b id="en"></b><div id="ur" class="ur"></div>
-  <div class="row"><button id="say">Listen</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="close">Close</button></div>
+  <div class="row"><button id="say">Listen</button><button id="sayur">Listen in Urdu</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="close">Close</button></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -402,6 +403,10 @@ function voices() {
     .sort((a, b) => score(b) - score(a));
   $('voice').replaceChildren(...v.map(x => new Option(x.name + ' (' + x.lang + ')', x.name)));
   if (get('voice')) $('voice').value = get('voice');
+  const ur = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('ur')).sort((a, b) => score(b) - score(a));
+  $('urvoice').replaceChildren(...ur.map(x => new Option(x.name, x.name)));
+  if (get('urvoice')) $('urvoice').value = get('urvoice');
+  $('urhelp').textContent = ur.length ? '' : 'No Urdu voice in this browser. On a computer, open the app in Microsoft Edge.';
 }
 speechSynthesis.onvoiceschanged = voices;
 voices();
@@ -410,7 +415,7 @@ function speak(text, done) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(String(text));
   const all = speechSynthesis.getVoices();
-  const v = isUrdu(String(text)) ? all.find(v => v.lang.startsWith('ur')) : all.find(v => v.name === $('voice').value);
+  const v = isUrdu(String(text)) ? (all.find(v => v.name === $('urvoice').value) || all.find(v => v.lang.toLowerCase().startsWith('ur'))) : all.find(v => v.name === $('voice').value);
   if (v) u.voice = v;
   u.lang = v ? v.lang : isUrdu(String(text)) ? 'ur-PK' : 'en-US';
   [u.pitch, u.rate] = $('style').value.split(',').map(Number);
@@ -444,6 +449,13 @@ $('play').onclick = () => {
 };
 $('stop').onclick = stop;
 $('say').onclick = () => { stop(); speak(picked); };
+$('urvoice').onchange = () => put('urvoice', $('urvoice').value);
+$('urtest').onclick = () => speak('ایک دفعہ کا ذکر ہے، ایک ذہین لڑکی رہتی تھی۔');
+$('sayur').onclick = () => {
+  stop();
+  const text = isUrdu(picked) ? picked : $('ur').textContent;
+  if (isUrdu(text)) speak(text.replace('[Google] ', ''));
+};
 $('test').onclick = () => speak('Once upon a time, there lived a clever little girl.');
 
 $('group').value = get('group', 'kids');
