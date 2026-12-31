@@ -52,7 +52,7 @@ span.w{cursor:pointer}span.w.on,span.s.on,span.s.reading{background:var(--mark)}
 </main>
 <div id="pop" hidden>
   <b id="en"></b><div id="ur" class="ur" contenteditable="true"></div>
-  <div class="row"><button id="say">Listen</button><button id="sayur">Listen in Urdu</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="gpt">Check in ChatGPT</button><button id="gem">Check in Gemini</button><button id="close">Close</button></div>
+  <div class="row"><button id="say">Listen in English</button><button id="sayur">Listen in Urdu</button><button id="from">Read from here</button><button id="whole">Meaning of sentence</button><button id="keep">Save</button><button id="gpt">Check in ChatGPT</button><button id="gem">Check in Gemini</button><button id="close">Close</button></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -394,15 +394,16 @@ async function words() {
     $('list').replaceChildren(...list.map(w => {
       const d = el('div', '', 'item'), u = el('div', w.urdu, 'ur'), row = el('div', '', 'row');
       u.hidden = true;
-      const rev = el('button', 'Show meaning'), hear = el('button', 'Listen'), del = el('button', 'Remove');
+      const rev = el('button', 'Show meaning'), hear = el('button', 'Listen in English'), hearUr = el('button', 'Listen in Urdu'), del = el('button', 'Remove');
       rev.onclick = () => u.hidden = !u.hidden;
-      hear.onclick = () => speak(w.text);
+      hear.onclick = () => hearIn(false, w.text, w.urdu);
+      hearUr.onclick = () => hearIn(true, w.text, w.urdu);
       del.onclick = async () => {
         put('words', get('words', []).filter(x => x.text !== w.text));
         d.remove();
         try { await call('remove', { text: w.text }); } catch (e) { alert(e.message); }
       };
-      row.append(rev, hear, del);
+      row.append(rev, hear, hearUr, del);
       d.append(el('b', String(w.text)), u, row);
       return d;
     }));
@@ -468,14 +469,16 @@ $('play').onclick = () => {
   readFrom(get('pos:' + cur.id, 0));
 };
 $('stop').onclick = stop;
-$('say').onclick = () => { stop(); speak(picked); };
+// Speaks whichever side (the text or its meaning) is in the wanted language
+function hearIn(urdu, ...sides) {
+  stop();
+  const text = sides.map(x => String(x).replace('[Google] ', '')).find(x => x !== '…' && isUrdu(x) === urdu);
+  if (text) speak(text);
+}
+$('say').onclick = () => hearIn(false, picked, $('ur').textContent);
 $('urvoice').onchange = () => put('urvoice', $('urvoice').value);
 $('urtest').onclick = () => speak('ایک دفعہ کا ذکر ہے، ایک ذہین لڑکی رہتی تھی۔');
-$('sayur').onclick = () => {
-  stop();
-  const text = isUrdu(picked) ? picked : $('ur').textContent;
-  if (isUrdu(text)) speak(text.replace('[Google] ', ''));
-};
+$('sayur').onclick = () => hearIn(true, picked, $('ur').textContent);
 $('test').onclick = () => speak('Once upon a time, there lived a clever little girl.');
 
 $('group').value = get('group', 'kids');
