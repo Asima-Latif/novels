@@ -172,8 +172,44 @@ $('file').onchange = async e => {
   } catch (err) { $('results').textContent = 'Could not open this file: ' + err.message; }
   e.target.value = '';
 };
+// Fonts such as Jameel Noori draw several letters as one shape. Reading them
+// right to left flips the letters inside each shape, so put them back.
+function fixLigatures(items, glyphs) {
+  let stream = '';
+  const at = new Map(), spaced = new Set();
+  const parts = [];
+  for (const g of glyphs) {
+    if (!g.trim()) { spaced.add(parts.length); continue; }
+    at.set(stream.length, parts.length);
+    parts.push(g);
+    stream += g;
+  }
+  at.set(stream.length, parts.length);
+  let from = 0;
+  return items.map(it => {
+    const raw = [...it.str.replace(/\s/g, '')].reverse().join('');
+    if (it.dir !== 'rtl' || !raw) return it;
+    const usable = i => at.has(i) && at.has(i + raw.length);
+    let i = stream.indexOf(raw, from);
+    while (i >= 0 && !usable(i)) i = stream.indexOf(raw, i + 1);
+    if (i < 0) for (i = stream.indexOf(raw); i >= 0 && !usable(i);) i = stream.indexOf(raw, i + 1);
+    if (i < 0) return it;
+    from = i + raw.length;
+    const a = at.get(i), b = at.get(from);
+    let str = '';
+    for (let k = b - 1; k >= a; k--) str += parts[k] + (k > a && spaced.has(k) ? ' ' : '');
+    return { str, dir: it.dir, transform: it.transform, width: it.width, height: it.height };
+  });
+}
+async function pageGlyphs(page) {
+  const ops = await page.getOperatorList(), out = [];
+  ops.fnArray.forEach((f, i) => {
+    if (f === pdfjsLib.OPS.showText) for (const g of ops.argsArray[i][0]) if (g && g.unicode) out.push(g.unicode);
+  });
+  return out;
+}
 // Urdu PDFs store letters in drawing order, so rebuild each line from right to left
-function urduPage(items) {
+function urduPage(items, minGap) {
   const lines = [];
   for (const it of items) {
     if (!it.str.trim()) continue;
@@ -197,7 +233,7 @@ function urduPage(items) {
       if (prev) {
         const a = prev.transform[4], b = it.transform[4];
         const gap = a > b ? a - (b + it.width) : b - (a + prev.width);
-        if (gap > (it.height || 12) * 0.15) text += ' ';
+        if (gap > (minGap || (it.height || 12) * 0.15)) text += ' ';
       }
       text += it.str;
       prev = it;
@@ -210,9 +246,14 @@ async function readPdf(file) {
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
   let out = '';
   for (let n = 1; n <= pdf.numPages; n++) {
-    const items = (await (await pdf.getPage(n)).getTextContent()).items;
+    const pg = await pdf.getPage(n);
+    const items = (await pg.getTextContent()).items;
+    $('results').textContent = 'Reading page ' + n + ' of ' + pdf.numPages + '…';
     if (items.filter(i => i.dir === 'rtl').length > items.filter(i => i.str.trim()).length / 3) {
-      out += urduPage(items) + '\n';
+      const glyphs = await pageGlyphs(pg);
+      const joined = glyphs.filter(g => /^[\u0600-\u06FF]{2,}$/.test(g)).length > glyphs.length / 10;
+      out += urduPage(joined ? fixLigatures(items, glyphs) : items, joined ? 0.6 : 0) + '\n';
+      pg.cleanup();
       continue;
     }
     let line = '', lastY = null;
